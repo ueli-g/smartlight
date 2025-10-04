@@ -15,7 +15,7 @@ extern "C" {
 #include "main.h"
 #include "bma400.h"
 
-int8_t bma400_setup(bma400_com_fptr_t read, bma400_com_fptr_t write, bma400_delay_fptr_t delay, struct bma400_dev *dev);
+int8_t bma400_setup(void *intf_ptr, bma400_com_fptr_t read, bma400_com_fptr_t write, bma400_delay_fptr_t delay, struct bma400_dev *dev);
 
 #ifdef __cplusplus
 }

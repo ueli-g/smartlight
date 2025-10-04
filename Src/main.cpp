@@ -190,7 +190,7 @@ int main(void)
 	.cb_mem = NULL,
 	.cb_size = NULL,
 	.stack_mem = NULL,
-	.stack_size = 1024, //128,
+	.stack_size = 128, //128,
 	.priority = (osPriority_t) osPriorityNormal,
 	.tz_module = NULL,
 	.reserved = NULL
