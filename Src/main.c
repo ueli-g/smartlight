@@ -22,6 +22,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+//#include "semaphores.h"
 #include "arm_math.h"
 #include "queue.h"
 #include "bma400.h"
@@ -56,7 +57,7 @@ UART_HandleTypeDef huart2;
 osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
-  .stack_size = 128 * 4,
+  .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for fftTask */
@@ -96,6 +97,10 @@ const osMessageQueueAttr_t imuDataQueue_attributes = {
   .name = "imuDataQueue"
 };
 /* USER CODE BEGIN PV */
+osSemaphoreId_t imuDataReady;
+const osSemaphoreAttr_t imuDataReady_attributes = {
+  .name = "imuReadSemaphore"
+};
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -113,10 +118,10 @@ void StartToggleTask(void *argument);
 int8_t i2c_reg_write(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *reg_data, uint16_t length);
 int8_t i2c_reg_read(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *reg_data, uint16_t length);
 
-void run_bma400_task(I2C_HandleTypeDef* phi2c, bma400_com_fptr_t pread, bma400_com_fptr_t pwrite, osMessageQueueId_t data_queue);
-void run_fft_task(osMessageQueueId_t data_queue, osMessageQueueId_t max_index_queue);
-void run_printf_task(osMessageQueueId_t byte_receive_handle, UART_HandleTypeDef* phuart_handle);
-void run_toggle_task(osMessageQueueId_t freqInputQueue, osMessageQueueId_t debugOutQueue);
+void run_bma400_task(I2C_HandleTypeDef* phi2c, bma400_com_fptr_t pread, bma400_com_fptr_t pwrite);
+void run_fft_task(osMessageQueueId_t data_queue);
+void run_printf_task(UART_HandleTypeDef* phuart_handle);
+void run_toggle_task();
 
 /* USER CODE END PFP */
 
@@ -177,6 +182,7 @@ int main(void)
   /* USER CODE END RTOS_MUTEX */
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
+  imuDataReady = osSemaphoreNew(1, 0, &imuDataReady_attributes);
   /* add semaphores, ... */
   /* USER CODE END RTOS_SEMAPHORES */
 
@@ -428,8 +434,8 @@ static void MX_GPIO_Init(void)
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_RESET);
 
-  /*Configure GPIO pin : PA1 */
-  GPIO_InitStruct.Pin = GPIO_PIN_1;
+  /*Configure GPIO pin : PA8 */
+  GPIO_InitStruct.Pin = GPIO_PIN_8;
   GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
@@ -452,6 +458,17 @@ static void MX_GPIO_Init(void)
   HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
+  // SET PULLDOWN INSTEAD
+  GPIO_InitStruct.Pin = GPIO_PIN_8;
+	GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+	GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+	HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+	/*Configure GPIO pin : PB5 */
+	GPIO_InitStruct.Pin = GPIO_PIN_5;
+	GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+	GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+	HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
@@ -465,14 +482,12 @@ int8_t i2c_reg_write(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *re
 		reg_data++;
 	}
 	HAL_I2C_Master_Transmit(hi2c, i2c_addr<<1, payload, length + 1, 1000);
-
 	return 0;
 }
 
 int8_t i2c_reg_read(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *reg_data, uint16_t length) {
 	HAL_I2C_Master_Transmit(hi2c, (i2c_addr<<1), &reg_addr, 1, 1000);
 	HAL_I2C_Master_Receive(hi2c, (i2c_addr<<1), reg_data, length, 1000);
-
 	return 0;
 }
 
@@ -489,7 +504,7 @@ int8_t i2c_reg_read(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *reg
 void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
-  run_bma400_task(&hi2c3, &i2c_reg_read, &i2c_reg_write, imuDataQueueHandle);
+  run_bma400_task(&hi2c3, &i2c_reg_read, &i2c_reg_write);
 
   /* USER CODE END 5 */
 }
@@ -505,7 +520,7 @@ void StartDefaultTask(void *argument)
 void StartFFTTask(void *argument)
 {
   /* USER CODE BEGIN StartFFTTask */
-  run_fft_task(imuDataQueueHandle, maxFreqQueueHandle);
+  run_fft_task(imuDataQueueHandle);
 
   /* USER CODE END StartFFTTask */
 }
@@ -520,7 +535,7 @@ void StartFFTTask(void *argument)
 void StartUartReporter(void *argument)
 {
   /* USER CODE BEGIN StartUartReporter */
-  run_printf_task(uartByteQueueHandle, &huart2);
+  run_printf_task(&huart2);
   /* USER CODE END StartUartReporter */
 }
 
@@ -535,7 +550,7 @@ void StartToggleTask(void *argument)
 {
   /* USER CODE BEGIN StartToggleTask */
   /* Infinite loop */
-  run_toggle_task(maxFreqQueueHandle, uartByteQueueHandle);
+  run_toggle_task();
   /* USER CODE END StartToggleTask */
 }
 
