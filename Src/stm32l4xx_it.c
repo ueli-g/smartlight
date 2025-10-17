@@ -27,6 +27,7 @@
 #include "freertos.h"
 #include "semphr.h"
 /* USER CODE END Includes */
+
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN TD */
 

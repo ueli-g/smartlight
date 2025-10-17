@@ -25,9 +25,6 @@ or concerns with licensing, please contact techsupport@sparkfun.com.
 Distributed as-is; no warranty is given.
 ******************************************************************************/
 
-
-
-
 #include "lp55231.h"
 
 // register stuff

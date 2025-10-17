@@ -83,8 +83,8 @@ public:
 protected:
   // private methods
 
-  uint8_t ReadReg(uint8_t reg);
-  void    WriteReg(uint8_t reg, uint8_t val);
+  virtual uint8_t ReadReg(uint8_t reg);
+  virtual void    WriteReg(uint8_t reg, uint8_t val);
 
   // private data
   uint8_t _address;

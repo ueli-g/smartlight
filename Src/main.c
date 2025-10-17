@@ -28,11 +28,11 @@
 #include "bma400.h"
 #include "bma400_defs.h"
 #include "BMAWrapper.h"
-//#include <lp55231.h>
 
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
+typedef StaticSemaphore_t osStaticMutexDef_t;
 /* USER CODE BEGIN PTD */
 
 /* USER CODE END PTD */
@@ -81,6 +81,13 @@ const osThreadAttr_t toggleTask_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityLow,
 };
+/* Definitions for ledTask */
+osThreadId_t ledTaskHandle;
+const osThreadAttr_t ledTask_attributes = {
+  .name = "ledTask",
+  .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityLow,
+};
 /* Definitions for maxFreqQueue */
 osMessageQueueId_t maxFreqQueueHandle;
 const osMessageQueueAttr_t maxFreqQueue_attributes = {
@@ -95,6 +102,19 @@ const osMessageQueueAttr_t uartByteQueue_attributes = {
 osMessageQueueId_t imuDataQueueHandle;
 const osMessageQueueAttr_t imuDataQueue_attributes = {
   .name = "imuDataQueue"
+};
+/* Definitions for imuDataQueue2 */
+osMessageQueueId_t imuDataQueue2Handle;
+const osMessageQueueAttr_t imuDataQueue2_attributes = {
+  .name = "imuDataQueue2"
+};
+/* Definitions for i2c3Mutex */
+osMutexId_t i2c3MutexHandle;
+osStaticMutexDef_t i2c3MutexControlBlock;
+const osMutexAttr_t i2c3Mutex_attributes = {
+  .name = "i2c3Mutex",
+  .cb_mem = &i2c3MutexControlBlock,
+  .cb_size = sizeof(i2c3MutexControlBlock),
 };
 /* USER CODE BEGIN PV */
 osSemaphoreId_t imuDataReady;
@@ -113,6 +133,7 @@ void StartDefaultTask(void *argument);
 void StartFFTTask(void *argument);
 void StartUartReporter(void *argument);
 void StartToggleTask(void *argument);
+void StartLEDTask(void *argument);
 
 /* USER CODE BEGIN PFP */
 int8_t i2c_reg_write(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *reg_data, uint16_t length);
@@ -176,6 +197,9 @@ int main(void)
 
   /* Init scheduler */
   osKernelInitialize();
+  /* Create the mutex(es) */
+  /* creation of i2c3Mutex */
+  i2c3MutexHandle = osMutexNew(&i2c3Mutex_attributes);
 
   /* USER CODE BEGIN RTOS_MUTEX */
   /* add mutexes, ... */
@@ -200,6 +224,9 @@ int main(void)
   /* creation of imuDataQueue */
   imuDataQueueHandle = osMessageQueueNew (8, sizeof(struct bma400_sensor_data), &imuDataQueue_attributes);
 
+  /* creation of imuDataQueue2 */
+  imuDataQueue2Handle = osMessageQueueNew (8, sizeof(struct bma400_sensor_data), &imuDataQueue2_attributes);
+
   /* USER CODE BEGIN RTOS_QUEUES */
 
   /* USER CODE END RTOS_QUEUES */
@@ -216,6 +243,9 @@ int main(void)
 
   /* creation of toggleTask */
   toggleTaskHandle = osThreadNew(StartToggleTask, NULL, &toggleTask_attributes);
+
+  /* creation of ledTask */
+  ledTaskHandle = osThreadNew(StartLEDTask, NULL, &ledTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* USER CODE END RTOS_THREADS */
@@ -347,7 +377,7 @@ static void MX_I2C3_Init(void)
 
   /* USER CODE END I2C3_Init 1 */
   hi2c3.Instance = I2C3;
-  hi2c3.Init.Timing = 0x00503D58;
+  hi2c3.Init.Timing = 0x00300617;
   hi2c3.Init.OwnAddress1 = 0;
   hi2c3.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
   hi2c3.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
@@ -481,14 +511,26 @@ int8_t i2c_reg_write(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *re
 		payload[it] = *reg_data;
 		reg_data++;
 	}
-	HAL_I2C_Master_Transmit(hi2c, i2c_addr<<1, payload, length + 1, 1000);
-	return 0;
+	HAL_StatusTypeDef status = HAL_OK;
+	if (osMutexAcquire(i2c3MutexHandle, osWaitForever) == osOK) {
+		status |= HAL_I2C_Master_Transmit((I2C_HandleTypeDef*)hi2c, i2c_addr<<1, payload, length + 1, 1000);
+		osMutexRelease(i2c3MutexHandle);
+	} else {
+		status = HAL_ERROR;
+	}
+	return status;
 }
 
 int8_t i2c_reg_read(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *reg_data, uint16_t length) {
-	HAL_I2C_Master_Transmit(hi2c, (i2c_addr<<1), &reg_addr, 1, 1000);
-	HAL_I2C_Master_Receive(hi2c, (i2c_addr<<1), reg_data, length, 1000);
-	return 0;
+	HAL_StatusTypeDef status = HAL_OK;
+	if (osMutexAcquire(i2c3MutexHandle, osWaitForever) == osOK) {
+		status |= HAL_I2C_Master_Transmit((I2C_HandleTypeDef*)hi2c, (i2c_addr<<1), &reg_addr, 1, 1000);
+		status |= HAL_I2C_Master_Receive((I2C_HandleTypeDef*)hi2c, (i2c_addr<<1), reg_data, length, 1000);
+		osMutexRelease(i2c3MutexHandle);
+	} else {
+		status = HAL_ERROR;
+	}
+	return status;
 }
 
 
@@ -552,6 +594,22 @@ void StartToggleTask(void *argument)
   /* Infinite loop */
   run_toggle_task();
   /* USER CODE END StartToggleTask */
+}
+
+/* USER CODE BEGIN Header_StartLEDTask */
+/**
+* @brief Function implementing the ledTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartLEDTask */
+void StartLEDTask(void *argument)
+{
+  /* USER CODE BEGIN StartLEDTask */
+  /* Infinite loop */
+
+	run_led_task((I2C_HandleTypeDef*)&hi2c3, &i2c_reg_read, &i2c_reg_write);
+  /* USER CODE END StartLEDTask */
 }
 
 /**

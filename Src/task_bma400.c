@@ -18,14 +18,13 @@
 #include "bma400.h"
 #include "BMAWrapper.h"
 
-
 extern osSemaphoreId_t imuDataReady;
 extern osMessageQueueId_t imuDataQueueHandle;
-
+extern osMessageQueueId_t imuDataQueue2Handle;
 
 void delay_ms(uint32_t period)
 {
-  HAL_Delay(period);
+	osDelay(period);
 }
 
 void run_bma400_task(I2C_HandleTypeDef* phi2c, bma400_com_fptr_t pread, bma400_com_fptr_t pwrite) {
@@ -37,8 +36,9 @@ void run_bma400_task(I2C_HandleTypeDef* phi2c, bma400_com_fptr_t pread, bma400_c
 				if (osSemaphoreAcquire(imuDataReady, 1000) == osOK ) {
 					bma400_get_accel_data(BMA400_DATA_ONLY, &tx_imu_data, &imu);
 					osMessageQueuePut(imuDataQueueHandle, &tx_imu_data, 0, 10);
+					osMessageQueuePut(imuDataQueue2Handle, &tx_imu_data, 0, 10);
 				} else {
-					osDelay(1);
+					osDelay(10);
 			}
 	  }
 

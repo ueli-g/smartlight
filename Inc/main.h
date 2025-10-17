@@ -32,11 +32,21 @@ extern "C" {
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "bma400.h"
+#include "bma400_defs.h"
+#include "cmsis_os.h"
 
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
 /* USER CODE BEGIN ET */
+typedef int8_t (*intf_write_read_p)(void* intf_ptr, uint8_t dev_id, uint8_t reg_addr, uint8_t *reg_data,
+                                    uint16_t length);
+void run_bma400_task(I2C_HandleTypeDef* phi2c, bma400_com_fptr_t pread, bma400_com_fptr_t pwrite);
+void run_fft_task(osMessageQueueId_t data_queue);
+void run_printf_task(UART_HandleTypeDef *phuart_handle);
+void run_toggle_task();
+void run_led_task(I2C_HandleTypeDef* phi2c, intf_write_read_p pread, intf_write_read_p pwrite);
 
 
 /* USER CODE END ET */
