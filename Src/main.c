@@ -48,6 +48,8 @@ typedef StaticSemaphore_t osStaticMutexDef_t;
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+ADC_HandleTypeDef hadc1;
+
 I2C_HandleTypeDef hi2c1;
 I2C_HandleTypeDef hi2c3;
 
@@ -86,6 +88,20 @@ osThreadId_t ledTaskHandle;
 const osThreadAttr_t ledTask_attributes = {
   .name = "ledTask",
   .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityLow,
+};
+/* Definitions for bmaTask */
+osThreadId_t bmaTaskHandle;
+const osThreadAttr_t bmaTask_attributes = {
+  .name = "bmaTask",
+  .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityLow,
+};
+/* Definitions for lockoutTask */
+osThreadId_t lockoutTaskHandle;
+const osThreadAttr_t lockoutTask_attributes = {
+  .name = "lockoutTask",
+  .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityLow,
 };
 /* Definitions for maxFreqQueue */
@@ -129,11 +145,14 @@ static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_I2C3_Init(void);
+static void MX_ADC1_Init(void);
 void StartDefaultTask(void *argument);
 void StartFFTTask(void *argument);
 void StartUartReporter(void *argument);
 void StartToggleTask(void *argument);
 void StartLEDTask(void *argument);
+void StartBmaTask(void *argument);
+void StartLockoutTask(void *argument);
 
 /* USER CODE BEGIN PFP */
 int8_t i2c_reg_write(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *reg_data, uint16_t length);
@@ -183,16 +202,9 @@ int main(void)
   MX_USART2_UART_Init();
   MX_I2C1_Init();
   MX_I2C3_Init();
+  MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
-	//led_driver.reg_read = i2c_reg_read;
-	//led_driver.reg_write = i2c_reg_write;
-	//led_driver.hal_delay = delay_ms;
-	//led_driver.Enable();
-	//for (int i = 0; i < 3; i++) {
-	//	  led_driver.AssignChannelToMasterFader(3*i+0, i);
-	//	  led_driver.AssignChannelToMasterFader(3*i+1, i);
-	//	  led_driver.AssignChannelToMasterFader(3*i+2, i);
-	//  }
+
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -246,6 +258,12 @@ int main(void)
 
   /* creation of ledTask */
   ledTaskHandle = osThreadNew(StartLEDTask, NULL, &ledTask_attributes);
+
+  /* creation of bmaTask */
+  bmaTaskHandle = osThreadNew(StartBmaTask, NULL, &bmaTask_attributes);
+
+  /* creation of lockoutTask */
+  lockoutTaskHandle = osThreadNew(StartLockoutTask, NULL, &lockoutTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* USER CODE END RTOS_THREADS */
@@ -311,6 +329,65 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief ADC1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_ADC1_Init(void)
+{
+
+  /* USER CODE BEGIN ADC1_Init 0 */
+
+  /* USER CODE END ADC1_Init 0 */
+
+  ADC_ChannelConfTypeDef sConfig = {0};
+
+  /* USER CODE BEGIN ADC1_Init 1 */
+
+  /* USER CODE END ADC1_Init 1 */
+
+  /** Common config
+  */
+  hadc1.Instance = ADC1;
+  hadc1.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV1;
+  hadc1.Init.Resolution = ADC_RESOLUTION_8B;
+  hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+  hadc1.Init.ScanConvMode = ADC_SCAN_DISABLE;
+  hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+  hadc1.Init.LowPowerAutoWait = DISABLE;
+  hadc1.Init.ContinuousConvMode = DISABLE;
+  hadc1.Init.NbrOfConversion = 1;
+  hadc1.Init.DiscontinuousConvMode = DISABLE;
+  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+  hadc1.Init.DMAContinuousRequests = DISABLE;
+  hadc1.Init.Overrun = ADC_OVR_DATA_PRESERVED;
+  hadc1.Init.OversamplingMode = DISABLE;
+  if (HAL_ADC_Init(&hadc1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure Regular Channel
+  */
+  sConfig.Channel = ADC_CHANNEL_6;
+  sConfig.Rank = ADC_REGULAR_RANK_1;
+  sConfig.SamplingTime = ADC_SAMPLETIME_640CYCLES_5;
+  sConfig.SingleDiff = ADC_SINGLE_ENDED;
+  sConfig.OffsetNumber = ADC_OFFSET_NONE;
+  sConfig.Offset = 0;
+  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN ADC1_Init 2 */
+  HAL_ADC_Start(&hadc1);
+
+  /* USER CODE END ADC1_Init 2 */
+
 }
 
 /**
@@ -546,8 +623,9 @@ int8_t i2c_reg_read(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *reg
 void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
-  run_bma400_task(&hi2c3, &i2c_reg_read, &i2c_reg_write);
-
+	while (1) {
+		osDelay(1000);
+	}
   /* USER CODE END 5 */
 }
 
@@ -610,6 +688,57 @@ void StartLEDTask(void *argument)
 
 	run_led_task((I2C_HandleTypeDef*)&hi2c3, &i2c_reg_read, &i2c_reg_write);
   /* USER CODE END StartLEDTask */
+}
+
+/* USER CODE BEGIN Header_StartBmaTask */
+/**
+* @brief Function implementing the bmaTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartBmaTask */
+void StartBmaTask(void *argument)
+{
+  /* USER CODE BEGIN StartBmaTask */
+  /* Infinite loop */
+	run_bma400_task(&hi2c3, &i2c_reg_read, &i2c_reg_write);
+  /* USER CODE END StartBmaTask */
+}
+
+/* USER CODE BEGIN Header_StartLockoutTask */
+/**
+* @brief Function implementing the lockoutTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartLockoutTask */
+void StartLockoutTask(void *argument)
+{
+  /* USER CODE BEGIN StartLockoutTask */
+  /* Infinite loop */
+	const uint32_t reloadDelay = 3000;
+  const uint32_t iterationDelay = 500;
+	for(;;)
+  {
+		uint32_t targetDelay = reloadDelay;
+		while (HAL_ADC_Start(&hadc1) != HAL_OK) {
+			targetDelay -= iterationDelay;
+			osDelay(iterationDelay);
+		}
+		while (HAL_ADC_PollForConversion(&hadc1, 0) != HAL_OK) {
+			targetDelay -= iterationDelay;
+			osDelay(iterationDelay);
+		}
+
+		const uint32_t val = HAL_ADC_GetValue(&hadc1);
+		if ( val < 150 ) {
+			// disable Loads
+			osDelay(1);
+		}
+
+		osDelay(targetDelay < reloadDelay ? targetDelay : reloadDelay);
+  }
+  /* USER CODE END StartLockoutTask */
 }
 
 /**

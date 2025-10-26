@@ -58,17 +58,16 @@ class myLp55231: public Lp55231Engines{
 		}
 
 		void set_power(int16_t x, int16_t y, int16_t z) {
-			std::vector<float> power{abs(x), abs(y), abs(z)};
-			float max_power = *std::max_element(power.begin(), power.end());
-			if (max_power == 0) { max_power = 1; };
-			for (int i = 0; i < power.size(); i++) {
-				power[i] = power[i] / max_power;
+			const uint8_t NARGS = 3;
+			int16_t int_powers[NARGS] = {(int16_t)abs(x), (int16_t)abs(y), (int16_t)abs(z)};
+			int16_t *min_int_power = std::min_element(int_powers, int_powers + NARGS);
+			int16_t *max_int_power = std::max_element(int_powers, int_powers + NARGS);
+			int16_t range = *max_int_power - *min_int_power;
+			if (range == 0) { range = 1; };
+			float inv_normalized_power = 255 / (float)range;
+			for (int i = 0; i < NARGS; i++) {
+				_power[i] = (uint8_t)( (int_powers[i] - *min_int_power) * inv_normalized_power );
 			}
-			for (int i = 0; i < _power.size(); i++) {
-				_power[i] = (uint8_t)( 255 * power[i]);
-			}
-			//cycle_counter = 0;
-
 		}
 
 		I2C_HandleTypeDef* _intf;
@@ -91,33 +90,32 @@ class myLp55231: public Lp55231Engines{
 			if ( status != 0) { _state = ERR; };
 		}
 
-
-
 		void setup() {
 			Begin();
-			osDelay(10);
+			//osDelay(10);
 			Enable();
 			for (int i = 0; i < 3; i++) {
-				AssignChannelToMasterFader(3*i+0, i);
-				AssignChannelToMasterFader(3*i+1, i);
-				AssignChannelToMasterFader(3*i+2, i);
+				for (int j = 0; j < 3; j++) {
+					uint8_t channel_number = 3*i + j;
+					AssignChannelToMasterFader(channel_number, i);
+					SetLogBrightness(channel_number, true);
+					SetChannelPWM(channel_number, 255);
+					//SetDriveCurrent(channel_number,255);
+				}
 			}
-
-			for (uint8_t it = 0; it < 9; it++) {
-				SetLogBrightness(it, true);
-			}
-
-
-			for (int i = 0; i < 9; i++) {
-				SetChannelPWM(i, 1);
-			}
-
 		}
 
 		void run() {
-			SetMasterFader(0, _power[0]/2 + cycle_counter/2);
-			SetMasterFader(1, _power[1]/2 + cycle_counter/2);
-			SetMasterFader(2, _power[2]/2 + cycle_counter/2);
+
+			HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1);
+			for (int i = 0; i < 3; i++) {
+				uint16_t accumulator = 15*_power[i] + cycle_counter;
+				accumulator = accumulator / 16;
+				uint8_t fader = (uint8_t)(accumulator & 0xFF);
+				SetMasterFader(i, fader);
+			}
+			//SetMasterFader(1, (_power[1]/2 + cycle_counter/2)/2);
+			//SetMasterFader(2, (_power[2]/2 + cycle_counter/2)/2);
 			cycle_counter++;
 		}
 
@@ -135,16 +133,15 @@ void run_led_task(I2C_HandleTypeDef* phi2c, intf_write_read_p pread, intf_write_
 	while (1)
 	{
 		led_driver.tick();
-		osStatus_t receive_status = osMessageQueueGet(imuDataQueue2Handle, (void*) &rx_imu_data, NULL, 0);
+		osStatus_t receive_status = osMessageQueueGet(imuDataQueue2Handle, (void*) &rx_imu_data, NULL, 5000);
+		if (receive_status != osOK) {
+			osDelay(1);
+		}
 		led_driver.set_power(rx_imu_data.x, rx_imu_data.y, rx_imu_data.z);
-		osDelay(1);
 		//if (counter++ >  ) {
-
-
 			//RCC->CFGR |= RCC_CFGR_STOPWUCK;
 			//HAL_PWREx_EnterSTOP0Mode(PWR_STOPENTRY_WFI);
 			//counter = 1500;
 			//}
-
 	}
 };

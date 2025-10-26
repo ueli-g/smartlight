@@ -41,7 +41,7 @@ void run_fft_task(osMessageQueueId_t data_queue) {
 
 	for (;;) {
 
-		osStatus_t receive_status = osMessageQueueGet(data_queue, (void*) &rx_imu_data, NULL, 0);
+		osStatus_t receive_status = osMessageQueueGet(data_queue, (void*) &rx_imu_data, NULL, 5000);
 		if (receive_status != osOK) {
 			osDelay(1);
 			continue;

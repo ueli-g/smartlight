@@ -9,7 +9,7 @@ void run_printf_task(UART_HandleTypeDef *phuart_handle) {
 	char MSGBUF[10];
 	char NL[] = "\r\n";
 	for (;;) {
-		osStatus queue_status = osMessageQueueGet(uartByteQueueHandle, &receive_byte, NULL, 1000);
+		osStatus queue_status = osMessageQueueGet(uartByteQueueHandle, &receive_byte, NULL, 5000);
 		if (queue_status != osOK) {
 			osDelay(1);
 			continue;

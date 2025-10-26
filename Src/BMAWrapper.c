@@ -28,7 +28,7 @@ int8_t bma400_setup(void *intf_prt, bma400_com_fptr_t read, bma400_com_fptr_t wr
 
 	/* Modify the desired configurations as per macros
 	 * available in bma400_defs.h file */
-	conf[0].param.accel.odr = BMA400_ODR_50HZ;
+	conf[0].param.accel.odr = BMA400_ODR_12_5HZ;
 	conf[0].param.accel.osr = BMA400_ACCEL_OSR_SETTING_3;
 	conf[0].param.accel.range = BMA400_2G_RANGE;
 	conf[0].param.accel.data_src = BMA400_DATA_SRC_ACCEL_FILT_1;
