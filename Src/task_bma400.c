@@ -34,7 +34,6 @@ void run_bma400_task(I2C_HandleTypeDef* phi2c, bma400_com_fptr_t pread, bma400_c
 	for(;;)
 	  {
 				if (osSemaphoreAcquire(imuDataReady, 5000) == osOK ) {
-					HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_3);
 					bma400_get_accel_data(BMA400_DATA_ONLY, &tx_imu_data, &imu);
 					osMessageQueuePut(imuDataQueueHandle, &tx_imu_data, 0, 10);
 					osMessageQueuePut(imuDataQueue2Handle, &tx_imu_data, 0, 10);
