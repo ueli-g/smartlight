@@ -53,6 +53,8 @@ ADC_HandleTypeDef hadc1;
 I2C_HandleTypeDef hi2c1;
 I2C_HandleTypeDef hi2c3;
 
+SPI_HandleTypeDef hspi1;
+
 UART_HandleTypeDef huart2;
 
 /* Definitions for defaultTask */
@@ -104,6 +106,13 @@ const osThreadAttr_t lockoutTask_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityLow,
 };
+/* Definitions for ledMatrixTask */
+osThreadId_t ledMatrixTaskHandle;
+const osThreadAttr_t ledMatrixTask_attributes = {
+  .name = "ledMatrixTask",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityLow,
+};
 /* Definitions for maxFreqQueue */
 osMessageQueueId_t maxFreqQueueHandle;
 const osMessageQueueAttr_t maxFreqQueue_attributes = {
@@ -132,6 +141,11 @@ const osMutexAttr_t i2c3Mutex_attributes = {
   .cb_mem = &i2c3MutexControlBlock,
   .cb_size = sizeof(i2c3MutexControlBlock),
 };
+/* Definitions for batteryLow */
+osEventFlagsId_t batteryLowHandle;
+const osEventFlagsAttr_t batteryLow_attributes = {
+  .name = "batteryLow"
+};
 /* USER CODE BEGIN PV */
 osSemaphoreId_t imuDataReady;
 const osSemaphoreAttr_t imuDataReady_attributes = {
@@ -146,6 +160,7 @@ static void MX_USART2_UART_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_I2C3_Init(void);
 static void MX_ADC1_Init(void);
+static void MX_SPI1_Init(void);
 void StartDefaultTask(void *argument);
 void StartFFTTask(void *argument);
 void StartUartReporter(void *argument);
@@ -153,6 +168,7 @@ void StartToggleTask(void *argument);
 void StartLEDTask(void *argument);
 void StartBmaTask(void *argument);
 void StartLockoutTask(void *argument);
+void StartLedMatrixTask(void *argument);
 
 /* USER CODE BEGIN PFP */
 int8_t i2c_reg_write(void* hi2c, uint8_t i2c_addr, uint8_t reg_addr, uint8_t *reg_data, uint16_t length);
@@ -203,6 +219,7 @@ int main(void)
   MX_I2C1_Init();
   MX_I2C3_Init();
   MX_ADC1_Init();
+  MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
 
   /* USER CODE END 2 */
@@ -234,7 +251,7 @@ int main(void)
   uartByteQueueHandle = osMessageQueueNew (1, sizeof(uint8_t), &uartByteQueue_attributes);
 
   /* creation of imuDataQueue */
-  imuDataQueueHandle = osMessageQueueNew (8, sizeof(struct bma400_sensor_data), &imuDataQueue_attributes);
+  imuDataQueueHandle = osMessageQueueNew (16, sizeof(struct bma400_sensor_data), &imuDataQueue_attributes);
 
   /* creation of imuDataQueue2 */
   imuDataQueue2Handle = osMessageQueueNew (8, sizeof(struct bma400_sensor_data), &imuDataQueue2_attributes);
@@ -265,8 +282,14 @@ int main(void)
   /* creation of lockoutTask */
   lockoutTaskHandle = osThreadNew(StartLockoutTask, NULL, &lockoutTask_attributes);
 
+  /* creation of ledMatrixTask */
+  ledMatrixTaskHandle = osThreadNew(StartLedMatrixTask, NULL, &ledMatrixTask_attributes);
+
   /* USER CODE BEGIN RTOS_THREADS */
   /* USER CODE END RTOS_THREADS */
+
+  /* creation of batteryLow */
+  batteryLowHandle = osEventFlagsNew(&batteryLow_attributes);
 
   /* USER CODE BEGIN RTOS_EVENTS */
   /* add events, ... */
@@ -304,12 +327,22 @@ void SystemClock_Config(void)
     Error_Handler();
   }
 
+  /** Configure LSE Drive Capability
+  */
+  HAL_PWR_EnableBkUpAccess();
+  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
+
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI|RCC_OSCILLATORTYPE_LSE
+                              |RCC_OSCILLATORTYPE_MSI;
+  RCC_OscInitStruct.LSEState = RCC_LSE_ON;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.MSIState = RCC_MSI_ON;
+  RCC_OscInitStruct.MSICalibrationValue = 0;
+  RCC_OscInitStruct.MSIClockRange = RCC_MSIRANGE_7;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
@@ -320,7 +353,7 @@ void SystemClock_Config(void)
   */
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_MSI;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
   RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
@@ -329,6 +362,10 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+
+  /** Enable MSI Auto calibration
+  */
+  HAL_RCCEx_EnableMSIPLLMode();
 }
 
 /**
@@ -487,6 +524,46 @@ static void MX_I2C3_Init(void)
 }
 
 /**
+  * @brief SPI1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_SPI1_Init(void)
+{
+
+  /* USER CODE BEGIN SPI1_Init 0 */
+
+  /* USER CODE END SPI1_Init 0 */
+
+  /* USER CODE BEGIN SPI1_Init 1 */
+
+  /* USER CODE END SPI1_Init 1 */
+  /* SPI1 parameter configuration*/
+  hspi1.Instance = SPI1;
+  hspi1.Init.Mode = SPI_MODE_MASTER;
+  hspi1.Init.Direction = SPI_DIRECTION_1LINE;
+  hspi1.Init.DataSize = SPI_DATASIZE_8BIT;
+  hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
+  hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
+  hspi1.Init.NSS = SPI_NSS_SOFT;
+  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
+  hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
+  hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
+  hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
+  hspi1.Init.CRCPolynomial = 7;
+  hspi1.Init.CRCLength = SPI_CRC_LENGTH_DATASIZE;
+  hspi1.Init.NSSPMode = SPI_NSS_PULSE_ENABLE;
+  if (HAL_SPI_Init(&hspi1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN SPI1_Init 2 */
+
+  /* USER CODE END SPI1_Init 2 */
+
+}
+
+/**
   * @brief USART2 Initialization Function
   * @param None
   * @retval None
@@ -539,20 +616,30 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOA, LED_CS_Pin|LED_REG_SEL_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1|GPIO_PIN_3, GPIO_PIN_RESET);
+
+  /*Configure GPIO pins : LED_CS_Pin LED_REG_SEL_Pin */
+  GPIO_InitStruct.Pin = LED_CS_Pin|LED_REG_SEL_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : PB1 PB3 */
+  GPIO_InitStruct.Pin = GPIO_PIN_1|GPIO_PIN_3;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /*Configure GPIO pin : PA8 */
   GPIO_InitStruct.Pin = GPIO_PIN_8;
   GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : PB3 */
-  GPIO_InitStruct.Pin = GPIO_PIN_3;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /*Configure GPIO pin : PB5 */
   GPIO_InitStruct.Pin = GPIO_PIN_5;
@@ -731,14 +818,60 @@ void StartLockoutTask(void *argument)
 		}
 
 		const uint32_t val = HAL_ADC_GetValue(&hadc1);
-		if ( val < 150 ) {
-			// disable Loads
-			osDelay(1);
+		osMessageQueuePut(uartByteQueueHandle, (void*) &val, 0, 0);
+		//155 is 4V
+		//127 is ~3.3V
+		if (val < 135) {
+			osEventFlagsClear(batteryLowHandle, 2);
+			osEventFlagsSet(batteryLowHandle, 1);
+		} else if (val > 140) {
+			osEventFlagsClear(batteryLowHandle, 1);
+			osEventFlagsSet(batteryLowHandle, 2);
 		}
-
 		osDelay(targetDelay < reloadDelay ? targetDelay : reloadDelay);
   }
   /* USER CODE END StartLockoutTask */
+}
+
+/* USER CODE BEGIN Header_StartLedMatrixTask */
+/**
+* @brief Function implementing the ledMatrixTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartLedMatrixTask */
+void StartLedMatrixTask(void *argument)
+{
+  /* USER CODE BEGIN StartLedMatrixTask */
+  /* Infinite loop */
+  for(;;)
+  {
+  	//LED_REG_SEL_Pin high (control register)
+  	//LED_REG_SEL_Pin low (dot register)
+  	// CE low for writing
+  	// CE high after writing
+  	// CLK should be low for latching
+  	uint8_t cword1 = 0<<7 | 1<<6 | 1<<5 | 1<<4 | 1<<3 | 1<<2 | 1<<1 | 1<<0;
+  	// set control register
+  	HAL_GPIO_WritePin(GPIOA, LED_REG_SEL_Pin, 1);
+  	osDelay(1);
+  	HAL_GPIO_WritePin(GPIOA, LED_CS_Pin, 0);
+  	uint8_t status = HAL_SPI_Transmit(&hspi1, &cword1, 1, 100);
+  	HAL_GPIO_WritePin(GPIOA, LED_CS_Pin, 1);
+    osDelay(50);
+    // set dot register
+    uint8_t random_bytes[5];
+    for (uint8_t j = 0; j < 5; j++) {
+    	random_bytes[j] = rand();
+    }
+		HAL_GPIO_WritePin(GPIOA, LED_REG_SEL_Pin, 0);
+		osDelay(1);
+		HAL_GPIO_WritePin(GPIOA, LED_CS_Pin, 0);
+		status = HAL_SPI_Transmit(&hspi1, &random_bytes, 5, 100);
+		HAL_GPIO_WritePin(GPIOA, LED_CS_Pin, 1);
+		osDelay(300);
+  }
+  /* USER CODE END StartLedMatrixTask */
 }
 
 /**

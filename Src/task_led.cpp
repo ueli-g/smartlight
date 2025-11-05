@@ -32,11 +32,15 @@ void delay_ms(uint32_t period)
 };*/
 
 extern osMessageQueueId_t imuDataQueue2Handle;
+extern osEventFlagsId_t batteryLowHandle;
+
+static const uint8_t REG_MASTER_FADE_1 = 0x48;
 
 typedef enum {
 		INI,
 		RUN,
-		ERR
+		ERR,
+		OFF
 } state;
 
 class myLp55231: public Lp55231Engines{
@@ -52,7 +56,8 @@ class myLp55231: public Lp55231Engines{
 				switch(_state) {
 								case INI: { _state = RUN; setup(); break; }
 								case RUN: { run(); break; }
-								case ERR: { teardown(); break; }
+								case ERR: { reset(); break; }
+								case OFF: { break; }
 								default: { _state = ERR; }
 				}
 		}
@@ -68,6 +73,19 @@ class myLp55231: public Lp55231Engines{
 			for (int i = 0; i < NARGS; i++) {
 				_power[i] = (uint8_t)( (int_powers[i] - *min_int_power) * inv_normalized_power );
 			}
+		}
+
+		void may_reset() {
+			if (_state > RUN) {
+				reset();
+			}
+		}
+
+		void should_disable() {
+			if (_state != OFF ) {
+				Disable();
+			}
+			_state = OFF;
 		}
 
 		I2C_HandleTypeDef* _intf;
@@ -90,6 +108,13 @@ class myLp55231: public Lp55231Engines{
 			if ( status != 0) { _state = ERR; };
 		}
 
+		void SetMasterFaders(uint8_t fade1, uint8_t fade2, uint8_t fade3) {
+			uint8_t faders[3] = {fade1, fade2, fade3};
+			int8_t status = _writep(_intf, _address, REG_MASTER_FADE_1, faders, 3);
+			if ( status != 0) { _state = ERR; };
+		}
+
+
 		void setup() {
 			Begin();
 			//osDelay(10);
@@ -106,20 +131,18 @@ class myLp55231: public Lp55231Engines{
 		}
 
 		void run() {
-
-			HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1);
+			//HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1);
 			for (int i = 0; i < 3; i++) {
 				uint16_t accumulator = 15*_power[i] + cycle_counter;
 				accumulator = accumulator / 16;
 				uint8_t fader = (uint8_t)(accumulator & 0xFF);
 				SetMasterFader(i, fader);
 			}
-			//SetMasterFader(1, (_power[1]/2 + cycle_counter/2)/2);
-			//SetMasterFader(2, (_power[2]/2 + cycle_counter/2)/2);
 			cycle_counter++;
 		}
 
-		void teardown() {
+
+		void reset() {
 			Disable();
 			_state = INI;
 		}
@@ -132,12 +155,21 @@ void run_led_task(I2C_HandleTypeDef* phi2c, intf_write_read_p pread, intf_write_
 	struct bma400_sensor_data rx_imu_data;
 	while (1)
 	{
+		uint32_t flags = osEventFlagsGet(batteryLowHandle);
+		if (flags == 1) {
+			led_driver.should_disable();
+		} else if (flags == 2) {
+			led_driver.may_reset();
+		}
 		led_driver.tick();
-		osStatus_t receive_status = osMessageQueueGet(imuDataQueue2Handle, (void*) &rx_imu_data, NULL, 5000);
+		osStatus_t receive_status = osMessageQueueGet(imuDataQueue2Handle, (void*) &rx_imu_data, NULL, 1000);
 		if (receive_status != osOK) {
 			osDelay(1);
+			led_driver.set_power(0, 0, 0);
+		} else {
+			led_driver.set_power(rx_imu_data.x, rx_imu_data.y, rx_imu_data.z);
+
 		}
-		led_driver.set_power(rx_imu_data.x, rx_imu_data.y, rx_imu_data.z);
 		//if (counter++ >  ) {
 			//RCC->CFGR |= RCC_CFGR_STOPWUCK;
 			//HAL_PWREx_EnterSTOP0Mode(PWR_STOPENTRY_WFI);
